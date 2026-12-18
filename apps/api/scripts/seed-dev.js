@@ -7,7 +7,10 @@
  *   npm run seed:dev            (from apps/api)
  *
  * Safe to re-run: documents are upserted by a stable key, not duplicated.
- * Refuses to run against a non-local MongoDB or with NODE_ENV=production.
+ * Refuses to run with NODE_ENV=production, and against a non-local MongoDB
+ * unless SEED_ALLOW_REMOTE=true is set (e.g. to seed a fresh Atlas database):
+ *
+ *   SEED_ALLOW_REMOTE=true MONGO_URI="mongodb+srv://..." npm run seed:dev
  */
 require("dotenv").config({ path: require("path").join(__dirname, "..", ".env") });
 const mongoose = require("mongoose");
@@ -17,9 +20,15 @@ if (process.env.NODE_ENV === "production") {
   console.error("Refusing to seed: NODE_ENV=production.");
   process.exit(1);
 }
-if (!/mongodb:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(MONGO_URI)) {
-  console.error("Refusing to seed: MONGO_URI is not a local database.");
+const isLocal = /mongodb:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(MONGO_URI);
+if (!MONGO_URI || (!isLocal && process.env.SEED_ALLOW_REMOTE !== "true")) {
+  console.error(
+    "Refusing to seed: MONGO_URI is not a local database. Set SEED_ALLOW_REMOTE=true to seed it anyway.",
+  );
   process.exit(1);
+}
+if (!isLocal) {
+  console.log(`Seeding REMOTE database ${MONGO_URI.replace(/\/\/[^@]*@/, "//***@")}`);
 }
 
 const {
