@@ -52,18 +52,42 @@ const adminGateways = require("../../admin-api/src/api/seeders/payment_gateways.
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const SEED_ADMIN_ID = new mongoose.Types.ObjectId("000000000000000000000a01");
 
-// Bengaluru stops, in travel order for the outbound route. [lng, lat]
-const STOPS = [
-  { title: "Majestic Bus Stand", coords: [77.5713, 12.9767], address: "Kempegowda Bus Station, Gandhi Nagar, Bengaluru" },
-  { title: "Corporation Circle", coords: [77.5866, 12.9655], address: "Corporation Circle, Sampangi Rama Nagar, Bengaluru" },
-  { title: "Richmond Circle", coords: [77.5975, 12.9634], address: "Richmond Circle, Richmond Town, Bengaluru" },
-  { title: "Koramangala Forum Mall", coords: [77.6113, 12.9346], address: "Forum Mall, Hosur Road, Koramangala, Bengaluru" },
-  { title: "Silk Board Junction", coords: [77.6229, 12.9177], address: "Central Silk Board Junction, BTM Layout, Bengaluru" },
+// One corridor = stops in outbound travel order + its own bus, seeded as an
+// outbound and a return route. coords are [lng, lat]; legKm / legMin are the
+// distance and travel time from the previous stop.
+const CORRIDORS = [
+  {
+    city: "Bengaluru",
+    state: "Karnataka",
+    outTitle: "Majestic - Silk Board",
+    retTitle: "Silk Board - Majestic",
+    bus: { reg_no: "KA01AB1234", code: "B001", name: "Shuttle 1" },
+    stops: [
+      { title: "Majestic Bus Stand", coords: [77.5713, 12.9767], address: "Kempegowda Bus Station, Gandhi Nagar, Bengaluru", legKm: 0, legMin: 0 },
+      { title: "Corporation Circle", coords: [77.5866, 12.9655], address: "Corporation Circle, Sampangi Rama Nagar, Bengaluru", legKm: 2.1, legMin: 12 },
+      { title: "Richmond Circle", coords: [77.5975, 12.9634], address: "Richmond Circle, Richmond Town, Bengaluru", legKm: 1.2, legMin: 8 },
+      { title: "Koramangala Forum Mall", coords: [77.6113, 12.9346], address: "Forum Mall, Hosur Road, Koramangala, Bengaluru", legKm: 3.6, legMin: 15 },
+      { title: "Silk Board Junction", coords: [77.6229, 12.9177], address: "Central Silk Board Junction, BTM Layout, Bengaluru", legKm: 2.3, legMin: 10 },
+    ],
+  },
+  {
+    // Kolkata -> Barasat along Jessore Road.
+    city: "Kolkata",
+    state: "West Bengal",
+    outTitle: "Esplanade - Barasat",
+    retTitle: "Barasat - Esplanade",
+    bus: { reg_no: "WB02AB1234", code: "B002", name: "Shuttle 2" },
+    stops: [
+      { title: "Esplanade Bus Terminus", coords: [88.351, 22.5645], address: "Esplanade, Dharmatala, Kolkata, West Bengal 700069", legKm: 0, legMin: 0 },
+      { title: "Shyambazar Five Point Crossing", coords: [88.3737, 22.6018], address: "Shyambazar 5 Point Crossing, Kolkata, West Bengal 700004", legKm: 4.8, legMin: 18 },
+      { title: "Nagerbazar (Dum Dum)", coords: [88.4194, 22.6263], address: "Nagerbazar, Dum Dum, Kolkata, West Bengal 700074", legKm: 5.6, legMin: 16 },
+      { title: "Airport Gate No. 1", coords: [88.44, 22.643], address: "Airport Gate No. 1, Jessore Road, Kolkata, West Bengal 700052", legKm: 3.2, legMin: 10 },
+      { title: "Madhyamgram Chowmatha", coords: [88.4545, 22.6966], address: "Madhyamgram Chowmatha, Jessore Road, Madhyamgram, West Bengal 700129", legKm: 6.4, legMin: 15 },
+      { title: "Champadali More (Barasat)", coords: [88.477, 22.721], address: "Champadali More, Barasat, West Bengal 700124", legKm: 3.4, legMin: 10 },
+      { title: "Kazipara (Barasat)", coords: [88.501, 22.7215], address: "Kazipara, Barasat, West Bengal 700125", legKm: 2.8, legMin: 8 },
+    ],
+  },
 ];
-// km from the previous stop
-const LEG_KM = [0, 2.1, 1.2, 3.6, 2.3];
-// minutes between consecutive stops
-const LEG_MIN = [0, 12, 8, 15, 10];
 
 // Departure times (minutes after midnight) spread over the day so a search
 // at almost any hour finds a bus at least 30 minutes away.
@@ -170,23 +194,7 @@ async function main() {
     await upsert(PaymentGateway, { site: gw.site, name: gw.name }, { site: gw.site, name: gw.name, value: value || "#" });
   }
 
-  // Stops
-  const stops = [];
-  for (const s of STOPS) {
-    stops.push(
-      await upsert(Location, { title: s.title }, {
-        title: s.title,
-        type: "both",
-        status: true,
-        city: "Bengaluru",
-        state: "Karnataka",
-        files: [],
-        location: { type: "Point", coordinates: s.coords, address: s.address, title: s.title },
-      }),
-    );
-  }
-
-  // Bus type, 10-seat layout (2 seats beside the driver + two 2x2 rows), bus
+  // Bus type and 10-seat layout (2 seats beside the driver + two 2x2 rows), shared by all buses
   const busType = await upsert(BusType, { name: "AC" }, { name: "AC", status: true });
   const columns = [seatColumn("A", 2, 2), seatColumn("B", 2, 2), [], seatColumn("C", 2, 2), seatColumn("D", 2, 2), []];
   const frontSeats = seatColumn("D", 2, 0, 3); // D3, D4
@@ -194,21 +202,47 @@ async function main() {
   const layout = await upsert(BusLayout, { name: "2x2 - 10 seats" }, {
     name: "2x2 - 10 seats", max_seats: "10", layout: "layout-4", last_seat: "", status: true, seat_numbers: seatNumbers, combine_seats: columns, front_seats: frontSeats,
   });
-  const bus = await upsert(Bus, { reg_no: "KA01AB1234" }, {
-    adminId: SEED_ADMIN_ID, bustypeId: busType._id, buslayoutId: layout._id, code: "B001", name: "Shuttle 1",
-    reg_no: "KA01AB1234", brand: "Tata", model_no: "Starbus AC", chassis_no: "", amenities: ["AC", "WiFi", "Charging point"], status: "Active",
-  });
 
-  // Outbound and return routes
-  const withLegs = (list, legKm, legMin) => list.map((s, i) => Object.assign(s, { legKm: legKm[i], legMin: legMin[i] }));
-  const outStops = withLegs(stops.map((s) => ({ _id: s._id })), LEG_KM, LEG_MIN);
-  const retStops = withLegs(
-    [...stops].reverse().map((s) => ({ _id: s._id })),
-    [0, ...[...LEG_KM].slice(1).reverse()],
-    [0, ...[...LEG_MIN].slice(1).reverse()],
-  );
-  const outRoute = await seedRoute({ title: "Majestic - Silk Board", stops: outStops, bus, departures: OUTBOUND_DEPARTURES });
-  await seedRoute({ title: "Silk Board - Majestic", stops: retStops, bus, departures: RETURN_DEPARTURES });
+  // Per corridor: stops, its bus, then the outbound and return routes with daily schedules.
+  const summary = [];
+  let firstOutRoute = null;
+  for (const c of CORRIDORS) {
+    const stops = [];
+    for (const s of c.stops) {
+      const loc = await upsert(Location, { title: s.title }, {
+        title: s.title,
+        type: "both",
+        status: true,
+        city: c.city,
+        state: c.state,
+        files: [],
+        location: { type: "Point", coordinates: s.coords, address: s.address, title: s.title },
+      });
+      stops.push({ _id: loc._id, legKm: s.legKm, legMin: s.legMin });
+    }
+
+    const bus = await upsert(Bus, { reg_no: c.bus.reg_no }, {
+      adminId: SEED_ADMIN_ID, bustypeId: busType._id, buslayoutId: layout._id, code: c.bus.code, name: c.bus.name,
+      reg_no: c.bus.reg_no, brand: "Tata", model_no: "Starbus AC", chassis_no: "", amenities: ["AC", "WiFi", "Charging point"], status: "Active",
+    });
+
+    // The return trip visits the stops in reverse; each leg keeps its distance/time,
+    // which now belongs to the stop it arrives at.
+    const retStops = [...stops].reverse().map((s, i, arr) => ({
+      _id: s._id,
+      legKm: i === 0 ? 0 : arr[i - 1].legKm,
+      legMin: i === 0 ? 0 : arr[i - 1].legMin,
+    }));
+    const outRoute = await seedRoute({ title: c.outTitle, stops, bus, departures: OUTBOUND_DEPARTURES });
+    await seedRoute({ title: c.retTitle, stops: retStops, bus, departures: RETURN_DEPARTURES });
+    if (!firstOutRoute) firstOutRoute = outRoute;
+
+    const km = stops.reduce((sum, s) => sum + s.legKm, 0).toFixed(1);
+    const min = stops.reduce((sum, s) => sum + s.legMin, 0);
+    summary.push(`  ${c.city}: ${c.outTitle} / ${c.retTitle} (${km} km, ~${min} min, ${OUTBOUND_DEPARTURES.length} departures/day each way), bus ${c.bus.name} (${c.bus.reg_no})`);
+    summary.push(`    stops: ${c.stops.map((s) => s.title).join(" -> ")}`);
+  }
+  const outRoute = firstOutRoute;
 
   // Offer and pass
   const year = new Date().getUTCFullYear();
@@ -222,9 +256,8 @@ async function main() {
   });
 
   console.log("Seed complete:");
-  console.log(`  stops: ${stops.map((s) => s.title).join(", ")}`);
-  console.log(`  routes: Majestic - Silk Board (${OUTBOUND_DEPARTURES.length} departures/day), Silk Board - Majestic (${RETURN_DEPARTURES.length}/day)`);
-  console.log(`  bus: Shuttle 1 (KA01AB1234), 10 seats: 2 beside the driver + 2x2`);
+  summary.forEach((line) => console.log(line));
+  console.log(`  buses: 10 seats each, 2 beside the driver + 2x2`);
   console.log(`  offer: WELCOME10   razorpay keys: ${rzpKey ? "from .env" : "NOT SET (add RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET to .env and re-run)"}`);
   await mongoose.disconnect();
 }
