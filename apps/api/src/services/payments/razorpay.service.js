@@ -124,6 +124,7 @@ const initiatePay = async (amount, userDetail) => {
 };
 
 // The payment is already applied; a failed message must not undo it.
+// Never throws. Call it without await: the customer is waiting for the payment result.
 const notify = async (customer, type, title, content, sms) => {
   if (!customer || !customer.device_token) return;
   try {
@@ -168,7 +169,7 @@ const applyTrip = async (payment) => {
     `${confirmed.start_date} ${confirmed.start_time}`,
     "YYYY-MM-DD hh:mm A",
   ).format(`${DEFAULT_DATEFORMAT} ${DEFAULT_TIMEFORMAT}`);
-  await notify(
+  notify(
     payment.userId,
     "trip",
     "Booking Confirmed",
@@ -226,7 +227,7 @@ const applyPass = async (payment) => {
     .clone()
     .add(parseInt(log.pass_no_of_rides), "days")
     .format(DEFAULT_DATEFORMAT);
-  await notify(
+  notify(
     payment.userId,
     "trip",
     "Booking Confirmed",

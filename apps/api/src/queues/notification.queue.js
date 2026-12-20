@@ -1,5 +1,6 @@
 const { Queue } = require("bullmq");
 const { connection } = require("../config/redis");
+const { addJob } = require("./addJob");
 
 const notificationQueue = new Queue("notification", { connection });
 
@@ -9,7 +10,7 @@ const notificationQueue = new Queue("notification", { connection });
  */
 async function enqueueNotification(payload) {
   payload.timestamp = Date.now();
-  await notificationQueue.add("send-notification", payload, {
+  await addJob(notificationQueue, "send-notification", payload, {
     attempts: 5,
     backoff: { type: "exponential", delay: 1000 },
     removeOnComplete: { age: 24 * 60 * 60 * 1000, count: 10000 },

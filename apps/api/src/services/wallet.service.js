@@ -25,11 +25,17 @@ const creditWallet = async (walletId, amount) => {
  * **/
 const updateBalance = async (payment) => {
   const updatedWallet = await creditWallet(payment.walletId, payment.amount);
+  notifyRecharge(payment, updatedWallet); // not awaited: the customer is waiting for the result
+  return updatedWallet;
+};
+
+// Never throws: the money is already in the wallet.
+const notifyRecharge = async (payment, updatedWallet) => {
   try {
     if (updatedWallet.users && updatedWallet.users.device_token) {
       const title = "Wallet Recharge Successful";
       const content = `Hey ${updatedWallet.users.firstname} ${updatedWallet.users.lastname}, Amount ${DEFAULT_CURRENCY} ${payment.amount} has been added in your ${DEFAULT_APPNAME} wallet. Your new balance is ${DEFAULT_CURRENCY} ${updatedWallet.amount}.`;
-      user.UserNotification(
+      await user.UserNotification(
         title,
         content,
         "",
@@ -55,7 +61,6 @@ const updateBalance = async (payment) => {
   } catch (err) {
     console.error("Wallet recharge notification not sent:", err.message);
   }
-  return updatedWallet;
 };
 
 /**

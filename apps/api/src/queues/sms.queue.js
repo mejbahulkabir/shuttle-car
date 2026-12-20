@@ -1,12 +1,13 @@
 const { Queue } = require("bullmq");
 const { connection } = require("../config/redis");
+const { addJob } = require("./addJob");
 
 const smsQueue = new Queue("sms", { connection });
 
 // enqueue helper
 async function enqueueSendSMS(payload) {
   payload.timestamp = Date.now(); // add timestamp to payload
-  await smsQueue.add("send-sms", payload, {
+  await addJob(smsQueue, "send-sms", payload, {
     attempts: 5, // retries
     backoff: { type: "exponential", delay: 1000 }, // 1s, 2s, 4s, ...
     removeOnComplete: { age: 24 * 60 * 60 * 1000, count: 10000 },
